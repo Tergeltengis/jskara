@@ -3,6 +3,8 @@ import { LEVELS, tasks } from "./tasks.js";
 import { createBlockEditor } from "./blocks.js";
 import { LANGUAGES, compile, convert } from "./languages.js";
 import { highlight } from "./highlight.js";
+import { createTutorial } from "./tutorial.js";
+import { callerLine } from "./lines.js";
 import { LOCALES, getLocale, localizeComments, localized, setLocale, t } from "./i18n.js";
 import {
   ACTION_ICONS,
@@ -62,6 +64,14 @@ let startWorld = cloneWorld(preset);
 let world = cloneWorld(startWorld);
 let tool = "tree";
 const SPEEDS = [650, 420, 260, 120, 25];
+const PLAYER_ICONS = {
+  play: `<svg class="btn-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5 v13 a1 1 0 0 0 1.5 .86 l10.4 -6.5 a1 1 0 0 0 0 -1.72 L9.5 4.64 A1 1 0 0 0 8 5.5 Z" fill="currentColor"/></svg>`,
+  pause: `<svg class="btn-ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="5" width="4.2" height="14" rx="1.2" fill="currentColor"/><rect x="13.8" y="5" width="4.2" height="14" rx="1.2" fill="currentColor"/></svg>`,
+  step: `<svg class="btn-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6.2 v11.6 a.9 .9 0 0 0 1.4 .75 l8.6 -5.8 a.9 .9 0 0 0 0 -1.5 L6.4 5.45 A.9 .9 0 0 0 5 6.2 Z" fill="currentColor"/><rect x="16.5" y="5" width="3" height="14" rx="1" fill="currentColor"/></svg>`,
+  stop: `<svg class="btn-ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor"/></svg>`,
+  reset: `<svg class="btn-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12 a8 8 0 1 0 2.35 -5.65 M4 4 v4.5 h4.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+  bulb: `<svg class="btn-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18 h6 M10 21 h4 M12 3 a6 6 0 0 0 -3.5 10.9 c.6 .5 1 1.2 1 2 V16 h5 v-.1 c0 -.8 .4 -1.5 1 -2 A6 6 0 0 0 12 3 Z" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+};
 const STARTER_ICON = `<svg class="btn-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3 H7 a2 2 0 0 0 -2 2 v14 a2 2 0 0 0 2 2 h10 a2 2 0 0 0 2 -2 V8 Z M14 3 v5 h5 M9 13 h6 M9 17 h4" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 const CLEAR_ICON = `<svg class="btn-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7 h16 M10 11 v6 M14 11 v6 M6 7 l1 12 a2 2 0 0 0 2 2 h6 a2 2 0 0 0 2 -2 l1 -12 M9 7 V4.5 a1 1 0 0 1 1 -1 h4 a1 1 0 0 1 1 1 V7" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 
@@ -70,6 +80,10 @@ let runToken = 0;
 let abort = false;
 let timer = 0;
 let settle = null;
+let paused = false;
+let stepBudget = 0;
+let gate = null;
+let stepCount = 0;
 
 app.innerHTML = `
   <main class="app">
@@ -100,16 +114,22 @@ app.innerHTML = `
             <ul class="challenge-menu" id="challenge-menu" role="listbox" aria-label="${t("challenges")}" hidden></ul>
           </div>
           <div class="challenge-steps">
+            <button class="step-btn info-btn" id="tutorial" type="button" aria-label="${t("tutorial.open")}" title="${t("tutorial.open")}"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2.4"/><path d="M12 11 v6" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/><circle cx="12" cy="7.4" r="1.6" fill="currentColor"/></svg></button>
             <button class="step-btn" id="prev-task" type="button" aria-label="${t("prevChallenge")}" title="${t("prevChallenge")}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5 L8 12 L15 19" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
             <button class="step-btn" id="next-task" type="button" aria-label="${t("nextChallenge")}" title="${t("nextChallenge")}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5 L16 12 L9 19" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
           </div>
         </div>
         <p class="prompt" id="prompt"></p>
         <div class="scenarios" id="scenarios" hidden></div>
-        <div class="board-wrap">
+        <div class="board-wrap" id="board-wrap">
           <div class="board" id="board">
             <div class="cells" id="cells"></div>
             <div class="sprites" id="sprites"></div>
+          </div>
+          <div class="board-zoom">
+            <button type="button" id="zoom-out" aria-label="${t("zoomOut")}" title="${t("zoomOut")}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12 h12" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg></button>
+            <button type="button" id="zoom-fit" aria-label="${t("zoomFit")}" title="${t("zoomFit")}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9 V4 h5 M20 9 V4 h-5 M4 15 v5 h5 M20 15 v5 h-5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+            <button type="button" id="zoom-in" aria-label="${t("zoomIn")}" title="${t("zoomIn")}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6 v12 M6 12 h12" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg></button>
           </div>
         </div>
         <p class="facing" id="facing"></p>
@@ -141,11 +161,15 @@ app.innerHTML = `
                 .join("")}
             </ul>
           </div>
-          <button class="text-btn" id="show-solution" type="button">${t("showSolution")}</button>
+          <div class="editor-extras">
+            <button class="chip-btn" id="starter" type="button"><span class="starter-ico" id="starter-ico"></span><span id="starter-label"></span></button>
+            <button class="chip-btn" id="show-solution" type="button">${PLAYER_ICONS.bulb}<span>${t("showSolution")}</span></button>
+          </div>
         </div>
         <div class="editor" id="code-editor">
           <pre class="gutter" id="gutter" aria-hidden="true">1</pre>
           <div class="code-wrap">
+            <div class="run-line" id="run-line" aria-hidden="true" hidden></div>
             <pre class="highlight" id="highlight" aria-hidden="true"></pre>
             <textarea id="code" spellcheck="false" wrap="off" autocapitalize="off" autocomplete="off"></textarea>
           </div>
@@ -158,27 +182,32 @@ app.innerHTML = `
             <button class="text-btn" id="to-code" type="button">${t("openInCode")}</button>
           </details>
         </div>
-        <div class="actions">
-          <button class="action run" id="run" type="button" title="${t("runHint")}"><svg class="btn-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5 v13 a1 1 0 0 0 1.5 .86 l10.4 -6.5 a1 1 0 0 0 0 -1.72 L9.5 4.64 A1 1 0 0 0 8 5.5 Z" fill="currentColor"/></svg><span>${t("run")}</span></button>
-          <button class="action secondary" id="stop" type="button" disabled><svg class="btn-ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor"/></svg><span>${t("stop")}</span></button>
-        </div>
-        <div class="util-actions">
-          <button class="action secondary" id="reset" type="button"><svg class="btn-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12 a8 8 0 1 0 2.35 -5.65 M4 4 v4.5 h4.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg><span>${t("reset")}</span></button>
-          <button class="action secondary starter" id="starter" type="button"><span class="starter-ico" id="starter-ico"></span><span id="starter-label"></span></button>
-        </div>
-        <div class="controls">
+        <section class="player" aria-label="${t("player.title")}">
+          <div class="player-head">
+            <span class="player-title">${t("player.title")}</span>
+            <span class="player-count" id="player-count"></span>
+            <span class="player-state" id="player-state"></span>
+          </div>
+          <div class="player-bar">
+            <button class="pbtn" id="reset" type="button" title="${t("resetHint")}">${PLAYER_ICONS.reset}<span>${t("reset")}</span></button>
+            <button class="pbtn" id="step" type="button" title="${t("stepHint")}">${PLAYER_ICONS.step}<span>${t("step")}</span></button>
+            <button class="pbtn primary" id="run" type="button" title="${t("runHint")}"><span class="pbtn-ico" id="run-ico"></span><span id="run-label"></span></button>
+            <button class="pbtn danger" id="stop" type="button" disabled>${PLAYER_ICONS.stop}<span>${t("stop")}</span></button>
+          </div>
           <div class="speed">
             <label class="speed-label" for="speed">${t("speed")} <output id="speed-name" for="speed"></output></label>
             <div class="speed-track">
               <svg class="speed-ico" viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="11" cy="13" rx="6.5" ry="4.5" fill="currentColor"/><circle cx="19.5" cy="12" r="2.3" fill="currentColor"/><path d="M6.5 17 v2 M15.5 17 v2" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>
+              <span class="speed-end">${t("speedSlow")}</span>
               <span class="speed-rail">
                 ${SPEEDS.map((_, i) => `<span class="speed-stop" style="--at: ${i / (SPEEDS.length - 1)}"></span>`).join("")}
                 <input id="speed" type="range" min="0" max="${SPEEDS.length - 1}" step="1" />
               </span>
+              <span class="speed-end">${t("speedFast")}</span>
               <svg class="speed-ico" viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="11" cy="15" rx="6" ry="4.5" fill="currentColor"/><circle cx="17.5" cy="11" r="3" fill="currentColor"/><path d="M16.5 8.5 C15.5 5 16 3 17 3 S18.6 5 18.2 8.3 M19 8.8 C19.5 5.5 20.6 4.2 21.4 4.6 S21.6 7.2 20.3 9.6" fill="currentColor"/><circle cx="4.8" cy="14" r="1.6" fill="currentColor"/></svg>
             </div>
           </div>
-        </div>
+        </section>
         <div class="status-row">
           <p class="status" id="status">${t("status.ready")}</p>
           <button class="action next" id="next" type="button" hidden><span>${t("next")}</span><svg class="btn-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12 h14 M13 6 l6 6 -6 6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
@@ -215,6 +244,7 @@ const challengeEl = document.querySelector("#challenge");
 const challengeMenuEl = document.querySelector("#challenge-menu");
 const promptEl = document.querySelector("#prompt");
 const scenariosEl = document.querySelector("#scenarios");
+const boardWrap = document.querySelector("#board-wrap");
 const board = document.querySelector("#board");
 const cellsEl = document.querySelector("#cells");
 const spritesEl = document.querySelector("#sprites");
@@ -227,6 +257,8 @@ const statusEl = document.querySelector("#status");
 const logEl = document.querySelector("#log");
 const runBtn = document.querySelector("#run");
 const stopBtn = document.querySelector("#stop");
+const stepBtn = document.querySelector("#step");
+const runLineEl = document.querySelector("#run-line");
 const solutionBtn = document.querySelector("#show-solution");
 const starterBtn = document.querySelector("#starter");
 const nextBtn = document.querySelector("#next");
@@ -376,6 +408,7 @@ function applyMode() {
   }
   promptEl.textContent = (mode === "blocks" && localized(task, "blocksPrompt")) || localized(task, "prompt");
   solutionBtn.hidden = mode === "blocks" ? !task.blocks : !task.solution;
+  document.querySelector("#tutorial").hidden = !task.solution;
   document.querySelector("#starter-label").textContent = mode === "blocks" ? t("clearBlocks") : t("starter");
   document.querySelector("#starter-ico").innerHTML = mode === "blocks" ? CLEAR_ICON : STARTER_ICON;
   langPickerEl.hidden = mode !== "code";
@@ -427,6 +460,7 @@ function syncScroll() {
   gutterEl.scrollTop = codeEl.scrollTop;
   highlightEl.scrollTop = codeEl.scrollTop;
   highlightEl.scrollLeft = codeEl.scrollLeft;
+  positionRunLine();
 }
 
 function renderTasks() {
@@ -535,6 +569,7 @@ scenariosEl.addEventListener("click", (event) => {
   setStatus(t("status.ready"));
   renderScenarios();
   renderWorld(true);
+  fitView();
 });
 
 function renderCells() {
@@ -549,7 +584,6 @@ function renderCells() {
       cell.setAttribute("aria-label", t("cell", { x, y }));
       if (treeAt(world, x, y)) cell.insertAdjacentHTML("beforeend", TREE);
       if (leafAt(world, x, y)) cell.insertAdjacentHTML("beforeend", CLOVER);
-      if (task.tools) cell.addEventListener("click", () => onCell(x, y));
       fragment.appendChild(cell);
     }
   }
@@ -593,14 +627,94 @@ function renderSprites(instant) {
   if (instant) requestAnimationFrame(() => board.classList.remove("instant"));
 }
 
+const view = { scale: 1, x: 0, y: 0 };
+let fittedFor = "";
+
+function boardBox() {
+  const availW = boardWrap.clientWidth;
+  const availH = boardWrap.clientHeight;
+  const ratio = world.cols / world.rows;
+  if (availW / availH > ratio) {
+    const height = availH;
+    return { w: height * ratio, h: height, availW, availH };
+  }
+  const width = availW;
+  return { w: width, h: width / ratio, availW, availH };
+}
+
+function applyView() {
+  board.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.scale})`;
+}
+
+function clampPan() {
+  const availW = boardWrap.clientWidth;
+  const availH = boardWrap.clientHeight;
+  const width = board.offsetWidth * view.scale;
+  const height = board.offsetHeight * view.scale;
+  if (width <= availW) view.x = (availW - width) / 2;
+  else view.x = Math.min(0, Math.max(availW - width, view.x));
+  if (height <= availH) view.y = (availH - height) / 2;
+  else view.y = Math.min(0, Math.max(availH - height, view.y));
+}
+
+function layoutBoard() {
+  const box = boardBox();
+  if (!box.availW || !box.availH) return;
+  const key = `${world.cols}x${world.rows}:${box.availW}x${box.availH}`;
+  board.style.width = `${box.w}px`;
+  board.style.height = `${box.h}px`;
+  if (key !== fittedFor) {
+    fittedFor = key;
+    view.scale = 1;
+    view.x = (box.availW - box.w) / 2;
+    view.y = (box.availH - box.h) / 2;
+  }
+  clampPan();
+  applyView();
+}
+
+function maxScale() {
+  const cell = boardBox().w / world.cols;
+  return Math.max(1, 72 / cell);
+}
+
+function zoomAt(clientX, clientY, nextScale) {
+  const rect = boardWrap.getBoundingClientRect();
+  const border = parseFloat(getComputedStyle(boardWrap).borderLeftWidth) || 0;
+  const px = clientX - rect.left - border;
+  const py = clientY - rect.top - border;
+  const next = Math.min(maxScale(), Math.max(1, nextScale));
+  const worldX = (px - view.x) / view.scale;
+  const worldY = (py - view.y) / view.scale;
+  view.scale = next;
+  view.x = px - worldX * next;
+  view.y = py - worldY * next;
+  clampPan();
+  applyView();
+}
+
+function fitView() {
+  fittedFor = "";
+  layoutBoard();
+}
+
 function renderWorld(instant = false) {
   renderCells();
   renderSprites(instant);
+  layoutBoard();
 }
 
 function updateButtons() {
-  runBtn.disabled = running;
+  const state = !running ? "idle" : paused ? "paused" : "running";
+  document.querySelector("#run-ico").innerHTML = state === "running" ? PLAYER_ICONS.pause : PLAYER_ICONS.play;
+  document.querySelector("#run-label").textContent = t(state === "running" ? "pause" : state === "paused" ? "resume" : "run");
+  runBtn.classList.toggle("is-pause", state === "running");
+  stepBtn.disabled = state === "running";
   stopBtn.disabled = !running;
+  const stateEl = document.querySelector("#player-state");
+  stateEl.textContent = t(`player.${state}`);
+  stateEl.dataset.state = state;
+  document.querySelector("#player-count").textContent = t("player.count", { n: stepCount });
   blocks.setLocked(running);
   for (const button of scenariosEl.querySelectorAll("button")) button.disabled = running;
 }
@@ -649,11 +763,13 @@ function sloppy(src) {
     assigned.add(match[1]);
   }
   const need = [...assigned].filter((name) => !declared.has(name));
-  return need.length ? `var ${need.join(", ")};\n${src}` : src;
+  // Same line, so line numbers in the program stay unchanged.
+  return need.length ? `var ${need.join(", ")}; ${src}` : src;
 }
 
 function selectTask(id) {
   if (running) stop();
+  stepCount = 0;
   task = tasks.find((item) => item.id === id);
   preset = task.create();
   startWorld = cloneWorld(preset);
@@ -674,6 +790,7 @@ function selectTask(id) {
   updateGutter();
   renderTasks();
   renderWorld(true);
+  fitView();
   updateButtons();
 }
 
@@ -722,13 +839,78 @@ function stop() {
   clearTimeout(timer);
   settle?.reject(new StopError());
   settle = null;
+  paused = false;
+  stepBudget = 0;
+  gate?.();
+  gate = null;
   running = false;
+  showRunLine(null);
   blocks.highlight(null);
   setStatus(t("status.stopped"));
   updateButtons();
 }
 
-async function run() {
+let runLine = null;
+
+function lineBox(line) {
+  const style = getComputedStyle(codeEl);
+  const height = parseFloat(style.lineHeight);
+  return { top: parseFloat(style.paddingTop) + (line - 1) * height, height };
+}
+
+function positionRunLine() {
+  if (!runLine) return;
+  const { top, height } = lineBox(runLine);
+  runLineEl.style.top = `${top - codeEl.scrollTop}px`;
+  runLineEl.style.height = `${height}px`;
+}
+
+// Marks the program line that made Kara's latest move (JavaScript code mode only).
+function showRunLine(line, failed = false) {
+  runLine = line && mode === "code" && lang === "javascript" ? line : null;
+  runLineEl.hidden = !runLine;
+  if (!runLine) return;
+  const { top, height } = lineBox(runLine);
+  if (top < codeEl.scrollTop || top + height > codeEl.scrollTop + codeEl.clientHeight) {
+    codeEl.scrollTop = Math.max(0, top - codeEl.clientHeight / 2);
+  }
+  runLineEl.classList.toggle("failed", failed);
+  positionRunLine();
+}
+
+function pauseRun() {
+  if (!running || paused) return;
+  paused = true;
+  stepBudget = 0;
+  setStatus(t("status.paused", { n: stepCount }));
+  updateButtons();
+}
+
+function resumeRun() {
+  if (!running || !paused) return;
+  paused = false;
+  gate?.();
+  setStatus(t("status.running"));
+  updateButtons();
+}
+
+function stepRun() {
+  if (!running) {
+    run(true);
+    return;
+  }
+  if (!paused) return;
+  stepBudget = 1;
+  gate?.();
+}
+
+function togglePlay() {
+  if (!running) run();
+  else if (paused) resumeRun();
+  else pauseRun();
+}
+
+async function run(stepFirst = false) {
   if (running) return;
   if (mode === "blocks" && blocks.empty) {
     setStatus(t("status.addBlocks"), "bad");
@@ -749,6 +931,10 @@ async function run() {
 
   running = true;
   abort = false;
+  paused = stepFirst;
+  stepBudget = stepFirst ? 1 : 0;
+  stepCount = 0;
+  showRunLine(null);
   const token = ++runToken;
   world = cloneWorld(startWorld);
   spritesEl.innerHTML = "";
@@ -760,16 +946,35 @@ async function run() {
     requestAnimationFrame(() => requestAnimationFrame(resolve));
   });
   if (token !== runToken) return;
-  let steps = 0;
   let beats = 0;
+  let lastLine = null;
 
-  const act = (fn) => {
+  // Holds the program while paused; Step lets exactly one move through.
+  const gateCheck = async () => {
+    while (paused && stepBudget === 0) {
+      setStatus(t("status.paused", { n: stepCount }));
+      updateButtons();
+      await new Promise((resolve) => {
+        gate = resolve;
+      });
+      gate = null;
+      if (abort || token !== runToken) throw new StopError();
+    }
+    if (paused) stepBudget -= 1;
+  };
+
+  const act = async (fn) => {
     if (abort || token !== runToken) throw new StopError();
+    const line = callerLine();
+    await gateCheck();
+    lastLine = line;
+    showRunLine(line);
     fn();
-    steps += 1;
+    stepCount += 1;
     renderSprites(false);
-    setStatus(t("status.step", { n: steps }));
-    return wait(stepDelay(), token);
+    if (!paused) setStatus(t("status.step", { n: stepCount }));
+    updateButtons();
+    return wait(paused ? Math.min(stepDelay(), 260) : stepDelay(), token);
   };
 
   const wrapCell = (x, y) => ({
@@ -857,6 +1062,7 @@ async function run() {
     await compiled(kara, write, field, tools);
     if (token !== runToken) return;
     blocks.highlight(null);
+    showRunLine(null);
     renderWorld(false);
     if (task.check && !task.check(world)) setStatus(localized(task, "fail"), "bad");
     else if (task.check) {
@@ -871,17 +1077,20 @@ async function run() {
     renderWorld(false);
     if (error instanceof KaraError) flash(error.x, error.y);
     if (mode === "blocks") blocks.highlight(activeBlock, "failed");
+    else showRunLine(lastLine, true);
     shake();
     setStatus(error.message || t("status.problem"), "bad");
   } finally {
     if (token === runToken) {
       running = false;
+      paused = false;
       updateButtons();
     }
   }
 }
 
 codeEl.addEventListener("input", () => {
+  if (!running) showRunLine(null);
   localStorage.setItem(codeKey(task.id), codeEl.value);
   updateGutter();
 });
@@ -910,7 +1119,8 @@ codeEl.addEventListener("keydown", (event) => {
   codeEl.dispatchEvent(new Event("input"));
 });
 
-runBtn.addEventListener("click", run);
+runBtn.addEventListener("click", togglePlay);
+stepBtn.addEventListener("click", stepRun);
 nextBtn.addEventListener("click", () => {
   const next = nextTask();
   if (next) selectTask(next.id);
@@ -922,6 +1132,9 @@ document.querySelector("#reset").addEventListener("click", () => {
   world = cloneWorld(startWorld);
   spritesEl.innerHTML = "";
   logEl.textContent = "";
+  stepCount = 0;
+  showRunLine(null);
+  updateButtons();
   setStatus(t("status.reset"));
   renderWorld(true);
 });
@@ -936,8 +1149,8 @@ starterBtn.addEventListener("click", () => {
   localStorage.removeItem(codeKey(task.id));
   updateGutter();
 });
-solutionBtn.addEventListener("click", () => {
-  if (mode === "blocks") {
+function useSolution() {
+  if (mode === "blocks" && task.blocks) {
     blocks.setProgram(task.blocks);
     localStorage.setItem(blocksKey(task.id), JSON.stringify(task.blocks));
     applyMode();
@@ -951,6 +1164,23 @@ solutionBtn.addEventListener("click", () => {
     codeEl.value = js;
   }
   codeEl.dispatchEvent(new Event("input"));
+}
+solutionBtn.addEventListener("click", useSolution);
+
+const tutorialBtn = document.querySelector("#tutorial");
+const openTutorial = createTutorial({
+  sprites: { tree: TREE, clover: CLOVER, mushroom: MUSHROOM, ladybug: LADYBUG },
+  prepare: sloppy,
+});
+tutorialBtn.addEventListener("click", () => {
+  if (running) stop();
+  openTutorial({
+    title: localized(task, "title"),
+    code: task.solution,
+    world: preset,
+    endless: Boolean(task.endless),
+    expect: task.scenarios?.[task.scenario ?? 0]?.expect ?? null,
+  });
 });
 for (const button of document.querySelectorAll("[data-mode]")) {
   button.addEventListener("click", () => setMode(button.dataset.mode));
@@ -960,6 +1190,62 @@ document.querySelector("#to-code").addEventListener("click", () => {
   codeEl.dispatchEvent(new Event("input"));
   setMode("code");
 });
+
+let pointer = null;
+let ignoreClick = false;
+boardWrap.addEventListener("pointerdown", (event) => {
+  if (event.button !== 0 || event.target.closest(".board-zoom")) return;
+  pointer = { id: event.pointerId, x: event.clientX, y: event.clientY, ox: view.x, oy: view.y, moved: false };
+  boardWrap.setPointerCapture(event.pointerId);
+});
+boardWrap.addEventListener("pointermove", (event) => {
+  if (!pointer || event.pointerId !== pointer.id) return;
+  const dx = event.clientX - pointer.x;
+  const dy = event.clientY - pointer.y;
+  if (Math.hypot(dx, dy) > 8) pointer.moved = true;
+  if (!pointer.moved) return;
+  view.x = pointer.ox + dx;
+  view.y = pointer.oy + dy;
+  clampPan();
+  applyView();
+  boardWrap.classList.add("grabbing");
+});
+boardWrap.addEventListener("pointerup", (event) => {
+  if (!pointer || event.pointerId !== pointer.id) return;
+  boardWrap.classList.remove("grabbing");
+  if (pointer.moved) ignoreClick = true;
+  pointer = null;
+});
+boardWrap.addEventListener("click", (event) => {
+  if (ignoreClick) {
+    ignoreClick = false;
+    return;
+  }
+  if (!task.tools || running) return;
+  const hit = document.elementFromPoint(event.clientX, event.clientY);
+  if (!hit || hit.closest(".board-zoom")) return;
+  const cell = hit.closest(".cell");
+  if (cell) onCell(Number(cell.dataset.x), Number(cell.dataset.y));
+});
+boardWrap.addEventListener("pointercancel", () => {
+  pointer = null;
+  boardWrap.classList.remove("grabbing");
+});
+boardWrap.addEventListener("wheel", (event) => {
+  event.preventDefault();
+  const factor = event.deltaY < 0 ? 1.16 : 1 / 1.16;
+  zoomAt(event.clientX, event.clientY, view.scale * factor);
+}, { passive: false });
+document.querySelector("#zoom-in").addEventListener("click", () => {
+  const rect = boardWrap.getBoundingClientRect();
+  zoomAt(rect.left + rect.width / 2, rect.top + rect.height / 2, view.scale * 1.4);
+});
+document.querySelector("#zoom-out").addEventListener("click", () => {
+  const rect = boardWrap.getBoundingClientRect();
+  zoomAt(rect.left + rect.width / 2, rect.top + rect.height / 2, view.scale / 1.4);
+});
+document.querySelector("#zoom-fit").addEventListener("click", fitView);
+new ResizeObserver(() => layoutBoard()).observe(boardWrap);
 
 for (const button of toolsEl.querySelectorAll(".tool")) {
   button.addEventListener("click", () => {
