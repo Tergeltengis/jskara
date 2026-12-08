@@ -3,6 +3,7 @@ export const LOCALES = { en: "EN", mn: "МН" };
 const STRINGS = {
   en: {
     tagline: "Program the ladybug. She does exactly what you write.",
+    builtBy: "Built by Claude and tergeltengis.",
     credit: "A browser remake of JavaScriptKara. Kara was created at ETH Zurich and is published by SwissEduc.",
     "link.javascript": "SwissEduc: JavaScriptKara",
     "link.java": "SwissEduc: JavaKara",
@@ -155,6 +156,7 @@ const STRINGS = {
   },
   mn: {
     tagline: "Цохыг програмчил. Тэр яг чиний бичсэнийг хийнэ.",
+    builtBy: "Claude болон tergeltengis бүтээв.",
     credit: "JavaScriptKara-ийн хөтчийн хувилбар. Караг ETH Zurich-д бүтээсэн бөгөөд SwissEduc нийтэлдэг.",
     "link.javascript": "SwissEduc: JavaScriptKara",
     "link.java": "SwissEduc: JavaKara",

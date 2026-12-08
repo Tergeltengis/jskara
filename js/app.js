@@ -230,6 +230,7 @@ app.innerHTML = `
     </div>
     <footer class="credit">
       <p>${t("credit")}</p>
+      <p class="built-by">${t("builtBy")}</p>
       <ul>
         <li><a href="https://swisseduc.ch/informatik/karatojava/javascriptkara/" target="_blank" rel="noopener">${t("link.javascript")}</a></li>
         <li><a href="https://www.swisseduc.ch/informatik/karatojava/javakara/" target="_blank" rel="noopener">${t("link.java")}</a></li>

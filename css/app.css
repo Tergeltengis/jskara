@@ -1181,6 +1181,8 @@ textarea::selection { background: rgba(231, 240, 223, 0.22); color: transparent;
 
 .credit p { margin: 0 0 6px; }
 
+.credit .built-by { font-weight: 650; color: var(--forest); }
+
 .credit ul {
   display: flex;
   flex-wrap: wrap;
