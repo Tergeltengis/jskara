@@ -221,7 +221,7 @@ export function createBlockEditor(root, { onChange }) {
       <div class="palette-row" data-group="actions"></div>
       <span class="palette-label">${t("blocks.control")}</span>
       <div class="palette-row" data-group="controls"></div>
-      <span class="palette-hint">${t("blocks.hint")}</span>
+      <span class="palette-hint">${t(matchMedia("(pointer: coarse)").matches ? "blocks.hintTouch" : "blocks.hint")}</span>
     </div>
     <div class="program"></div>
     <div class="cond-menu" role="menu" hidden></div>
@@ -369,6 +369,10 @@ export function createBlockEditor(root, { onChange }) {
   root.addEventListener("focusout", restoreDrag);
 
   root.addEventListener("dragstart", (event) => {
+    if (touch) {
+      event.preventDefault();
+      return;
+    }
     closeMenu();
     const chip = event.target.closest?.("[data-new]");
     const block = event.target.closest?.(".block");
@@ -381,34 +385,27 @@ export function createBlockEditor(root, { onChange }) {
     event.dataTransfer.setData("text/plain", chip ? chip.title : "block");
   });
 
-  root.addEventListener("dragover", (event) => {
-    if (!dragging) return;
+  // Works out where a drop at (y, over element) would land and marks it.
+  function aim(over, y) {
     clearMarks();
     target = null;
-    const listEl = event.target.closest(".block-list");
-    if (listEl && canDropInto(lists.get(listEl))) {
-      event.preventDefault();
-      const { index, before } = dropIndex(listEl, event.clientY);
+    const listEl = over?.closest?.(".block-list");
+    if (listEl && root.contains(listEl) && canDropInto(lists.get(listEl))) {
+      const { index, before } = dropIndex(listEl, y);
       if (before) before.classList.add("drop-before");
       else listEl.classList.add("drop-end");
       target = { list: lists.get(listEl), index };
-      event.dataTransfer.dropEffect = dragging.kind === "new" ? "copy" : "move";
-      return;
+      return true;
     }
-    if (dragging.kind === "move" && event.target.closest(".palette")) {
-      event.preventDefault();
+    if (dragging.kind === "move" && over?.closest?.(".palette")) {
       palette.classList.add("trash");
       target = { trash: true };
-      event.dataTransfer.dropEffect = "move";
+      return true;
     }
-  });
+    return false;
+  }
 
-  root.addEventListener("dragleave", (event) => {
-    if (!root.contains(event.relatedTarget)) clearMarks();
-  });
-
-  root.addEventListener("drop", (event) => {
-    event.preventDefault();
+  function commitDrop() {
     if (!dragging || !target) return;
     if (target.trash) {
       const hit = find(program, dragging.id);
@@ -428,14 +425,147 @@ export function createBlockEditor(root, { onChange }) {
     }
     render();
     changed();
-  });
+  }
 
-  root.addEventListener("dragend", () => {
+  function endDrag() {
     dragging = null;
     target = null;
     clearMarks();
     for (const el of root.querySelectorAll(".dragging")) el.classList.remove("dragging");
+  }
+
+  root.addEventListener("dragover", (event) => {
+    if (!dragging) return;
+    if (aim(event.target, event.clientY)) {
+      event.preventDefault();
+      event.dataTransfer.dropEffect = target.trash || dragging.kind === "move" ? "move" : "copy";
+    }
   });
+
+  root.addEventListener("dragleave", (event) => {
+    if (!root.contains(event.relatedTarget)) clearMarks();
+  });
+
+  root.addEventListener("drop", (event) => {
+    event.preventDefault();
+    commitDrop();
+  });
+
+  root.addEventListener("dragend", endDrag);
+
+  // Touch drag. Phones don't fire HTML drag events, so a press-and-hold on a
+  // palette chip or a block picks it up and the finger carries a copy of it.
+  // A quick tap still adds/selects as usual, and a quick swipe still scrolls.
+  const HOLD_MS = 220;
+  let touch = null;
+  let suppressClick = false;
+
+  function scrollParents(y) {
+    const edge = 56;
+    const speed = (dist) => Math.ceil((edge - dist) / 4);
+    let dy = 0;
+    if (y < edge) dy = -speed(y);
+    else if (y > innerHeight - edge) dy = speed(innerHeight - y);
+    const box = programEl.getBoundingClientRect();
+    if (programEl.scrollHeight > programEl.clientHeight) {
+      if (y < box.top + edge && y > box.top - 4) programEl.scrollTop -= speed(y - box.top);
+      else if (y > box.bottom - edge && y < box.bottom + 4) programEl.scrollTop += speed(box.bottom - y);
+    }
+    if (dy) scrollBy(0, dy);
+    return dy !== 0;
+  }
+
+  function touchLoop() {
+    if (!touch?.active) return;
+    scrollParents(touch.y);
+    aim(document.elementFromPoint(touch.x, touch.y), touch.y);
+    touch.frame = requestAnimationFrame(touchLoop);
+  }
+
+  function startTouchDrag() {
+    const { source } = touch;
+    closeMenu();
+    if (source.dataset.new) dragging = { kind: "new", type: source.dataset.new };
+    else dragging = { kind: "move", id: Number(source.dataset.id) };
+    const rect = source.getBoundingClientRect();
+    const ghost = source.cloneNode(true);
+    ghost.classList.add("drag-ghost");
+    ghost.removeAttribute("id");
+    ghost.style.width = `${Math.min(rect.width, 260)}px`;
+    touch.dx = Math.min(touch.x - rect.left, 40);
+    touch.dy = Math.min(touch.y - rect.top, 24);
+    root.appendChild(ghost);
+    touch.ghost = ghost;
+    touch.active = true;
+    if (dragging.kind === "move") source.classList.add("dragging");
+    root.classList.add("touch-dragging");
+    if (navigator.userActivation?.hasBeenActive) navigator.vibrate?.(12);
+    moveGhost();
+    touchLoop();
+  }
+
+  function moveGhost() {
+    touch.ghost.style.transform = `translate(${touch.x - touch.dx}px, ${touch.y - touch.dy}px)`;
+  }
+
+  function finishTouch(drop) {
+    if (!touch) return;
+    clearTimeout(touch.timer);
+    cancelAnimationFrame(touch.frame);
+    if (touch.active) {
+      if (drop) {
+        aim(document.elementFromPoint(touch.x, touch.y), touch.y);
+        commitDrop();
+      }
+      touch.ghost.remove();
+      root.classList.remove("touch-dragging");
+      suppressClick = true;
+      setTimeout(() => {
+        suppressClick = false;
+      }, 400);
+    }
+    endDrag();
+    touch = null;
+  }
+
+  root.addEventListener("pointerdown", (event) => {
+    if (event.pointerType === "mouse" || root.classList.contains("locked")) return;
+    if (event.target.closest("input, button, .cond-menu")) return;
+    const source = event.target.closest("[data-new], .block");
+    if (!source) return;
+    finishTouch(false);
+    touch = { id: event.pointerId, source, x: event.clientX, y: event.clientY, sx: event.clientX, sy: event.clientY, active: false };
+    touch.timer = setTimeout(startTouchDrag, HOLD_MS);
+  });
+
+  root.addEventListener("pointermove", (event) => {
+    if (!touch || event.pointerId !== touch.id) return;
+    touch.x = event.clientX;
+    touch.y = event.clientY;
+    if (touch.active) moveGhost();
+    else if (Math.hypot(touch.x - touch.sx, touch.y - touch.sy) > 8) finishTouch(false); // it's a scroll
+  });
+
+  // While carrying a block, stop the page from scrolling under the finger.
+  root.addEventListener("touchmove", (event) => {
+    if (touch?.active) event.preventDefault();
+  }, { passive: false });
+
+  root.addEventListener("pointerup", (event) => {
+    if (touch && event.pointerId === touch.id) finishTouch(true);
+  });
+  root.addEventListener("pointercancel", (event) => {
+    if (touch && event.pointerId === touch.id) finishTouch(false);
+  });
+  root.addEventListener("contextmenu", (event) => {
+    if (touch) event.preventDefault();
+  });
+  root.addEventListener("click", (event) => {
+    if (!suppressClick) return;
+    suppressClick = false;
+    event.stopPropagation();
+    event.preventDefault();
+  }, true);
 
   const addFromChip = (chip) => {
     program.push(makeNode(chip.dataset.new));

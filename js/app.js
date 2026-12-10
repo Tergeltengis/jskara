@@ -4,6 +4,7 @@ import { createBlockEditor } from "./blocks.js";
 import { LANGUAGES, compile, convert } from "./languages.js";
 import { highlight } from "./highlight.js";
 import { createTutorial } from "./tutorial.js";
+import { createGuide } from "./guide.js";
 import { callerLine } from "./lines.js";
 import { LOCALES, getLocale, localizeComments, localized, setLocale, t } from "./i18n.js";
 import {
@@ -95,8 +96,11 @@ app.innerHTML = `
           <p class="tagline">${t("tagline")}</p>
         </div>
       </div>
-      <div class="locale" role="group" aria-label="${t("language")}">
-        ${Object.entries(LOCALES).map(([id, label]) => `<button type="button" data-locale="${id}" lang="${id}" aria-pressed="${id === getLocale()}">${label}</button>`).join("")}
+      <div class="top-actions">
+        <button class="guide-btn" id="guide" type="button" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5 C6.5 4 9.5 4 12 5.8 C14.5 4 17.5 4 20 5.5 V19 C17.5 17.6 14.5 17.6 12 19.3 C9.5 17.6 6.5 17.6 4 19 Z M12 5.8 V19.3" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"/></svg><span>${t("guide.open")}</span></button>
+        <div class="locale" role="group" aria-label="${t("language")}">
+          ${Object.entries(LOCALES).map(([id, label]) => `<button type="button" data-locale="${id}" lang="${id}" aria-pressed="${id === getLocale()}">${label}</button>`).join("")}
+        </div>
       </div>
     </header>
     <div class="layout">
@@ -1167,6 +1171,9 @@ function useSolution() {
   codeEl.dispatchEvent(new Event("input"));
 }
 solutionBtn.addEventListener("click", useSolution);
+
+const openGuide = createGuide({ getLang: () => lang, playerIcons: PLAYER_ICONS });
+document.querySelector("#guide").addEventListener("click", openGuide);
 
 const tutorialBtn = document.querySelector("#tutorial");
 const openTutorial = createTutorial({
